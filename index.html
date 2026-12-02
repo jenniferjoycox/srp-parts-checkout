@@ -178,6 +178,10 @@ button:disabled {
 
 <div id="checkoutScreen" class="hidden">
 
+<div id="queueStatus" style="padding:10px; border-radius:6px; margin-bottom:15px; text-align:center; font-size:14px; font-weight:bold; background:#eef2f5;">
+  Checking connection...
+</div>
+
   <label for="employee">Employee</label>
   <select id="employee"></select>
 
@@ -258,6 +262,168 @@ let cameraBusy = false;
 let submitting = false;
 let lastScans = new Map();
 
+const OFFLINE_DB = "SRP_Offline";
+const QUEUE_STORE = "transactions";
+
+function openOfflineDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(OFFLINE_DB, 1);
+
+    request.onupgradeneeded = () => {
+      const db = request.result;
+
+      if (!db.objectStoreNames.contains(QUEUE_STORE)) {
+        db.createObjectStore(QUEUE_STORE, {
+          keyPath: "batchId"
+        });
+      }
+    };
+
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function queueTransaction(data) {
+  const db = await openOfflineDB();
+
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(QUEUE_STORE, "readwrite");
+
+    tx.objectStore(QUEUE_STORE).add(data);
+
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+async function getQueuedTransactions() {
+  const db = await openOfflineDB();
+
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(QUEUE_STORE, "readonly");
+    const request = tx.objectStore(QUEUE_STORE).getAll();
+
+    tx.oncomplete = () => {
+      db.close();
+      resolve(request.result);
+    };
+
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+async function removeQueuedTransaction(batchId) {
+  const db = await openOfflineDB();
+
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(QUEUE_STORE, "readwrite");
+
+    tx.objectStore(QUEUE_STORE).delete(batchId);
+
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+let syncing = false;
+
+async function syncTransactions() {
+  if (syncing || !navigator.onLine || !token) return;
+
+  syncing = true;
+
+  try {
+    const queued = await getQueuedTransactions();
+
+    queued.sort((a, b) =>
+      a.timestamp.localeCompare(b.timestamp)
+    );
+
+    for (const data of queued) {
+      const result = await api("saveBatch", { data });
+
+      if (
+        result.success &&
+        result.batchId === data.batchId &&
+        result.saved + result.skipped === data.items.length
+      ) {
+        await removeQueuedTransaction(data.batchId);
+      } else {
+        throw new Error("Synchronization not confirmed.");
+      }
+    }
+
+  } catch (error) {
+    console.error("Synchronization paused:", error.message);
+  } finally {
+    syncing = false;
+    await updateQueueStatus();
+  }
+}
+
+window.addEventListener("online", syncTransactions);
+
+window.addEventListener("offline", () => {
+  updateQueueStatus();
+});
+
+window.addEventListener("focus", syncTransactions);
+
+setInterval(syncTransactions, 30000);
+
+async function updateQueueStatus() {
+  const indicator = $("queueStatus");
+
+  if (!indicator) return;
+
+  try {
+    const queued = await getQueuedTransactions();
+    const count = queued.length;
+
+    const connection = navigator.onLine
+      ? "Online"
+      : "Offline";
+
+    indicator.textContent =
+      connection + " | " +
+      count + " batch(es) awaiting sync";
+
+    if (count > 0 || !navigator.onLine) {
+      indicator.style.background = "#fff3cd";
+      indicator.style.color = "#856404";
+    } else {
+      indicator.style.background = "#e1f3e7";
+      indicator.style.color = "#205b35";
+    }
+
+  } catch (error) {
+    indicator.textContent = "Offline storage error.";
+    indicator.style.background = "#fbe5e5";
+    indicator.style.color = "#a32222";
+  }
+}
+
+window.addEventListener("load", updateQueueStatus);
+
+
 async function api(action, extra = {}) {
   const response = await fetch(API, {
     method: "POST",
@@ -334,7 +500,33 @@ function populate(select, rows, valueKey, labelKey) {
 }
 
 async function openCheckout() {
-  const result = await api("getSetupData");
+  
+let result;
+
+try {
+  result = await api("getSetupData");
+
+  localStorage.setItem("SRP_SETUP", JSON.stringify({
+    token: token,
+    data: result.data
+  }));
+
+} catch (error) {
+  if (navigator.onLine) throw error;
+
+  const cached = JSON.parse(
+    localStorage.getItem("SRP_SETUP") || "null"
+  );
+
+  if (!cached || cached.token !== token) {
+    throw new Error(
+      "Connect to the internet for initial setup."
+    );
+  }
+
+  result = { data: cached.data };
+}
+
 
   populate(
     $("employee"),
@@ -518,14 +710,15 @@ function renderParts() {
   });
 }
 
+
 async function submitBatch() {
   if (submitting || cameraBusy) return;
 
-  const employeeId = $("employee").value;
+  const employeeId = $("employee").value.trim();
   const type = $("type").value;
   const workOrder = $("workOrder").value.trim();
-  const fromLocation = $("fromLocation").value;
-  const destination = $("destination").value;
+  const fromLocation = $("fromLocation").value.trim();
+  const destination = $("destination").value.trim();
 
   if (!employeeId) {
     message("status", "Select an employee.", "error");
@@ -542,8 +735,7 @@ async function submitBatch() {
     return;
   }
 
-  if (type === "Checkout" &&
-      !workOrder && destination !== "USE") {
+  if (type === "Checkout" && !workOrder && destination !== "USE") {
     message("status", "Enter a work order.", "error");
     return;
   }
@@ -554,13 +746,15 @@ async function submitBatch() {
   }
 
   if (items.some(item =>
-      !Number.isSafeInteger(item.quantity) ||
-      item.quantity < 1)) {
+    !Number.isSafeInteger(item.quantity) || item.quantity < 1
+  )) {
     message("status", "Check all quantities.", "error");
     return;
   }
 
   const data = {
+    batchId: crypto.randomUUID(),
+    timestamp: new Date().toISOString(),
     employeeId,
     type,
     workOrder,
@@ -578,38 +772,36 @@ async function submitBatch() {
     )
   );
 
-  const previousStates =
-    controls.map(control => control.disabled);
+  const previousStates = controls.map(control => control.disabled);
 
   controls.forEach(control => control.disabled = true);
 
-  message("status", "Saving transactions...");
+  message("status", "Saving transactions to device...");
 
   try {
     await stopScanner();
-    $("startButton").disabled = true;
-
-    const result = await api("saveBatch", { data });
-
-    localStorage.setItem("SRP_EMPLOYEE", employeeId);
+    await queueTransaction(data);
 
     items = [];
     lastScans.clear();
-
     renderParts();
 
     $("workOrder").value = "";
     $("notes").value = "";
 
-    message("status", result.message, "success");
+    message(
+      "status",
+      "Saved to device. Synchronization pending.",
+      "success"
+    );
 
   } catch (error) {
     message(
       "status",
-      "Save not confirmed: " + error.message +
-      " Check Transactions before retrying.",
+      "Local save failed: " + error.message,
       "error"
     );
+
   } finally {
     submitting = false;
 
@@ -619,10 +811,44 @@ async function submitBatch() {
 
     $("startButton").disabled = scanning;
   }
+
+  await updateQueueStatus();
+
+  if (navigator.onLine) {
+    syncTransactions();
+  }
 }
+
 
 async function logout() {
   if (submitting || cameraBusy) return;
+
+try {
+  const queued = await getQueuedTransactions();
+
+  if (queued.length > 0 || syncing) {
+    message(
+      "status",
+      "Cannot log out until all pending transactions have synchronized.",
+      "error"
+    );
+
+    if (navigator.onLine) {
+      syncTransactions();
+    }
+
+    return;
+  }
+
+} catch (error) {
+  message(
+    "status",
+    "Unable to verify pending transactions. Logout blocked.",
+    "error"
+  );
+
+  return;
+}
 
   if (items.length &&
       !confirm("Discard unsaved parts and log out?")) {
@@ -668,25 +894,37 @@ $("employee").addEventListener("change", () => {
   localStorage.setItem("SRP_EMPLOYEE", $("employee").value);
 });
 
+
 async function initialize() {
   if (!token) return;
 
   $("loginButton").disabled = true;
+
   message("loginStatus", "Checking saved login...");
 
   try {
-    await api("verifySession");
+    if (navigator.onLine) {
+      await api("verifySession");
+    }
+
     await openCheckout();
+    await updateQueueStatus();
+
+    if (navigator.onLine) {
+      syncTransactions();
+    }
+
   } catch (error) {
-    message(
-      "loginStatus",
-      "Saved login could not be verified. Please log in again.",
+    message("loginStatus",
+      "Unable to open app: " + error.message,
       "error"
     );
+
   } finally {
     $("loginButton").disabled = false;
   }
 }
+
 
 initialize();
 
