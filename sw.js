@@ -1,12 +1,16 @@
 
-const CACHE_NAME = "srp-parts-v2";
+
+const CACHE_NAME = "srp-parts-v3";
 
 const APP_FILES = [
   "./",
   "./index.html",
   "./manifest.json",
-  "https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"
+  "https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js",
+  "./icon-192.png",
+  "./icon-512.png"
 ];
+
 
 self.addEventListener("install", event => {
   event.waitUntil(
