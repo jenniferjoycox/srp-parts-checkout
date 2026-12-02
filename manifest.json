@@ -1,0 +1,13 @@
+
+{
+  "id": "/srp-parts-checkout/",
+  "name": "SRP Parts Checkout",
+  "short_name": "SRP Parts",
+  "description": "Scott River Pump & Irrigation inventory checkout",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eef2f5",
+  "theme_color": "#22556e"
+}
