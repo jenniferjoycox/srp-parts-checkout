@@ -5,6 +5,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SRP Parts Checkout</title>
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#22556e">
+<meta name="apple-mobile-web-app-capable" content="yes">  
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
 <style>
@@ -687,6 +690,17 @@ async function initialize() {
 
 initialize();
 
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js")
+      .then(() => {
+        console.log("SRP offline service worker registered.");
+      })
+      .catch(error => {
+        console.error("Offline setup failed:", error);
+      });
+  });
+}
 </script>
 </body>
 </html>
