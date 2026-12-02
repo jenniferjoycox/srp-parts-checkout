@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "srp-parts-v1";
+const CACHE_NAME = "srp-parts-v2";
 
 const APP_FILES = [
   "./",
