@@ -1,4 +1,4 @@
-const CACHE_NAME='srp-parts-v4';
+const CACHE_NAME='srp-parts-v5';
 const APP_FILES=['./','./index.html','./manifest.json','https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE_NAME).then(c=>c.addAll(APP_FILES)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('srp-parts-')&&k!==CACHE_NAME).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
